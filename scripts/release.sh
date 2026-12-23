@@ -141,6 +141,11 @@ if [[ "$LEAF" != "$EXPECTED_LEAF" ]]; then
 fi
 echo "  ✓ '$SIGN_IDENTITY' leaf=$LEAF — 안정적 서명으로 배포(사용자 재프롬프트 없음)"
 export PTB_REQUIRE_STABLE_SIGN=1   # build-app.sh 방어선: ad-hoc 폴백으로 새면 즉시 실패
+# 게이트가 검증한 바로 그 신원을 build-app.sh 에 명시적으로 넘긴다. 지금은 두 스크립트의
+# 기본값이 같아서(둘 다 ${CODESIGN_IDENTITY:-DigiTokenBar Local}) 없어도 일치하지만,
+# 한쪽 기본값만 바뀌면 "게이트는 A 를 검증하고 서명은 B 로 나가는" 불일치가 조용히 생긴다.
+# leaf 를 핀해 검증한 의미가 사라지는 지점이라 명시적으로 고정해 둔다.
+export CODESIGN_IDENTITY="$SIGN_IDENTITY"
 
 echo "▶ 3/8 VERSION 범프 $PREV → $VERSION (아직 미커밋)"
 perl -pi -e "s/VERSION=\"[0-9.]+\"/VERSION=\"$VERSION\"/" scripts/build-app.sh

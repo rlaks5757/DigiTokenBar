@@ -80,6 +80,11 @@ cat > "$APP/Contents/Library/LaunchAgents/io.github.rlaks5757.digitokenbar.login
 AGENT
 
 echo "==> codesign"
+# 서명 신원은 환경변수로 받는다. 저장소가 공개라 실명·Team ID 를 커밋하지 않는다 —
+# 자기 신원은 `security find-identity -v -p codesigning` 로 확인해 빌드할 때 넘긴다:
+#   CODESIGN_IDENTITY="Developer ID Application: ..." ./scripts/build-app.sh
+# 쉘 프로필에 export 하지 말 것 — release.sh 도 같은 변수를 읽는데 그쪽은 자체 서명
+# 인증서의 leaf 를 핀 검증하므로, 전역 설정은 다음 릴리스를 신원 불일치로 중단시킨다.
 SIGN_IDENTITY="${CODESIGN_IDENTITY:-DigiTokenBar Local}"
 # 안정적 Keychain ACL 을 위해서는 인증서 존재가 아니라 유효한 codesigning identity 가 필요하다.
 if security find-identity -v -p codesigning | grep -F "\"$SIGN_IDENTITY\"" >/dev/null; then
@@ -93,8 +98,20 @@ else
         echo "     ./scripts/create-signing-cert.sh 실행 후 다시 시도하세요." >&2
         exit 1
     fi
-    echo "   ('$SIGN_IDENTITY' 유효 codesigning identity 없음 → ad-hoc 서명 — 로컬 개발용)"
-    echo "   반복 Keychain 허용 프롬프트를 줄이려면 ./scripts/create-signing-cert.sh 실행 후 다시 빌드하세요."
+    # ad-hoc 으로 조용히 떨어지면 안 된다 — cdhash 가 매 빌드 바뀌어 Keychain "항상 허용"이
+    # 무효화되고, 자동 한도 갱신의 무프롬프트 읽기(무장)가 다음 빌드에서 깨진다.
+    # 그게 2026-12-23 에 고친 버그 자체이므로 원인을 명시해 둔다.
+    if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
+        echo "   ⚠ CODESIGN_IDENTITY 미설정 → ad-hoc 서명" >&2
+    else
+        echo "   ⚠ CODESIGN_IDENTITY='$CODESIGN_IDENTITY' 는 유효 codesigning identity 가 아님 → ad-hoc 서명" >&2
+    fi
+    echo "     ad-hoc 은 재빌드마다 cdhash 가 바뀌어 Keychain '항상 허용'이 매번 깨집니다" >&2
+    echo "     (= 자동 한도 갱신이 멈추고 갱신 버튼을 계속 눌러야 함)." >&2
+    echo "     해결: security find-identity -v -p codesigning 으로 신원 확인 후" >&2
+    echo "           CODESIGN_IDENTITY=\"<그 신원>\" ./scripts/build-app.sh" >&2
+    echo "           (쉘 프로필에 export 금지 — release.sh 의 신원 핀 검증과 충돌)" >&2
+    echo "           또는 개발자 계정이 없으면 ./scripts/create-signing-cert.sh" >&2
     codesign --force -s - "$APP"
 fi
 

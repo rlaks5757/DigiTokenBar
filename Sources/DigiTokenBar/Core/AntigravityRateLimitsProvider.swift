@@ -171,11 +171,12 @@ actor AntigravityTokenCache {
             return cachedCredential.accessToken
         }
 
-        // 2. 자동(타이머) 경로는 Keychain 을 일절 읽지 않는다. no-UI 쿼리(kSecUseAuthenticationUIFail
-        //    /LAContext)로도 잠긴·미승인 login 키체인의 '암호 입력' 다이얼로그는 억제되지 않는다 —
-        //    OAuthLimitsProvider 가 같은 이유로 자동 경로에서 키체인을 열지 않는다(실측: 캐시 만료 폴
-        //    도중 SecItemCopyMatching 이 13초간 블록하며 팝업). 캐시가 살아있으면 그 토큰으로 계속
-        //    갱신하고, 없으면 한도를 stale 로 두고 사용자가 갱신을 누를 때 재취득한다.
+        // 2. 이쪽 자동(타이머) 경로는 Keychain 을 일절 읽지 않는다. no-UI 쿼리(kSecUseAuthenticationUIFail
+        //    /LAContext)로도 잠긴·미승인 login 키체인의 '암호 입력' 다이얼로그는 억제되지 않기 때문이다
+        //    (실측: 캐시 만료 폴 도중 SecItemCopyMatching 이 13초간 블록하며 팝업). 캐시가 살아있으면
+        //    그 토큰으로 계속 갱신하고, 없으면 한도를 stale 로 두고 사용자가 갱신을 누를 때 재취득한다.
+        //    (OAuthLimitsProvider 는 2026-12-23 부터 **무장 조건부로** 자동 읽기를 한다 — 같은 전제에서
+        //     출발하되 별도 장치를 둔 것이라 이쪽 동작과는 무관하다.)
         guard allowKeychainPrompt else {
             if let cachedCredential, !cachedCredential.isExpired {
                 return cachedCredential.accessToken

@@ -67,8 +67,30 @@ swift build
 
 이 스크립트는 `.app` 번들을 조립한 뒤 **실행 중인 인스턴스를 종료하고 `/Applications` 에 설치**합니다.
 
-서명 인증서가 없으면 ad-hoc 서명이라 빌드할 때마다 Keychain 허용 프롬프트가 뜰 수 있습니다.
-줄이려면 먼저 자체 서명 인증서를 만드세요:
+#### 코드 서명 (Keychain 프롬프트 줄이기)
+
+서명 신원이 없으면 ad-hoc 서명으로 떨어집니다. ad-hoc 은 코드 신원이 **빌드할 때마다 바뀌어서**,
+Keychain 에서 '항상 허용'을 눌러도 다음 빌드에서 무효화됩니다. 그러면 Claude 한도 자동 갱신이
+멈추고 메뉴에서 갱신을 계속 눌러야 합니다.
+
+이미 Apple 개발자 신원(Developer ID / Apple Development)이 있다면 그걸 쓰는 게 가장 좋습니다.
+먼저 신원 이름을 확인하고:
+
+```bash
+security find-identity -v -p codesigning
+```
+
+출력에 보이는 큰따옴표 **안쪽 문자열 전체**를 빌드할 때 앞에 붙여 넘기세요:
+
+```bash
+CODESIGN_IDENTITY="Developer ID Application: 이름 (TEAMID)" ./scripts/build-app.sh
+```
+
+> 쉘 프로필(`~/.zshrc` 등)에 `export` 로 등록하지 마세요. `scripts/release.sh` 도 같은 변수를
+> 읽는데 릴리스는 자체 서명 인증서(`DigiTokenBar Local`)의 leaf 를 핀 검증하므로, 전역으로
+> 설정해두면 다음 릴리스 빌드가 신원 불일치로 중단됩니다.
+
+개발자 계정이 없으면 자체 서명 인증서를 만들어 쓰면 됩니다 (`CODESIGN_IDENTITY` 미설정 시의 기본값):
 
 ```bash
 ./scripts/create-signing-cert.sh
