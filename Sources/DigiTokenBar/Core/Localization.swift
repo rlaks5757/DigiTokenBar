@@ -254,7 +254,7 @@ struct L {
     var disableKeychain: String { t("Keychain 접근 끄기", "Disable Keychain access", "Keychainアクセスを無効化", "Desactivar acceso a Keychain", "Désactiver l'accès au Keychain", "Desativar acesso ao Keychain", "Keychain-Zugriff deaktivieren") }
     var disableKeychainHint: String { t("켜면 Keychain 접근 허용 팝업이 더 안 뜹니다 — 공식 한도(%)만 숨겨지고 토큰·비용은 그대로", "When on, no more Keychain permission pop-ups — only official limits (%) are hidden; tokens/cost stay", "オンにするとKeychain許可のポップアップが出なくなります — 公式上限(%)のみ非表示、トークン・費用はそのまま", "Al activarlo, ya no aparecerán los avisos de permiso de Keychain — solo se ocultan los límites oficiales (%), los tokens y el coste se mantienen", "Une fois activé, plus de pop-ups d'autorisation Keychain — seules les limites officielles (%) sont masquées ; les tokens et le coût restent visibles", "Ao ativar, os avisos de permissão do Keychain não aparecem mais — só os limites oficiais (%) ficam ocultos; tokens e custo continuam", "Wenn aktiviert, erscheinen keine Keychain-Berechtigungsfenster mehr – nur offizielle Limits (%) werden ausgeblendet; Tokens und Kosten bleiben sichtbar") }
     var refreshLimitToken: String { t("한도 토큰 캐시 갱신", "Refresh limit token cache", "上限トークンキャッシュを更新", "Actualizar caché del token de límite", "Actualiser le cache du token de limite", "Atualizar cache do token de limite", "Limit-Token-Cache aktualisieren") }
-    var onlyOnPress: String { t("누를 때만 Keychain 을 읽어요 — 자동 폴링은 안 읽어 팝업이 안 떠요. 토큰 만료 후 이 버튼으로 한도 갱신", "Reads Keychain only when pressed — auto-polling never does, so no pop-ups. Refresh limits here after the token expires", "押した時のみKeychainを読みます — 自動更新では読まずポップアップも出ません。トークン期限切れ後はこのボタンで上限を更新", "Solo lee Keychain al pulsar — el sondeo automático nunca lo hace, así que no aparecen avisos. Usa este botón para actualizar los límites tras la expiración del token", "Lit le Keychain uniquement sur appui — le polling automatique ne le fait jamais, donc pas de pop-up. Actualise les limites ici après l'expiration du token", "Só lê o Keychain quando você clica no botão — a atualização automática nunca lê, então não aparecem avisos. Use este botão para atualizar os limites depois que o token expirar", "Keychain wird nur auf Knopfdruck gelesen – die automatische Abfrage greift nicht darauf zu, daher gibt es keine Pop-ups. Aktualisiere die Limits hier, wenn das Token abgelaufen ist") }
+    var onlyOnPress: String { t("누르면 Keychain 을 읽고 이후 자동 갱신이 이어져요 — 앱을 다시 켜거나 갱신이 멈추면 다시 눌러 주세요", "Reads Keychain so limits keep auto-refreshing — press again after restarting the app or if updates stop", "押すとKeychainを読み、以降は自動更新が続きます — アプリの再起動後や更新が止まった時はもう一度押してください", "Lee Keychain y los límites se siguen actualizando solos — vuelve a pulsar si reinicias la app o se detienen", "Lit le Keychain, puis les limites s'actualisent seules — appuie à nouveau après un redémarrage ou un arrêt", "Lê o Keychain e os limites seguem atualizando sozinhos — clique de novo se reabrir o app ou se pararem", "Liest den Keychain, danach folgen Auto-Updates – nach App-Neustart oder bei Stillstand erneut drücken") }
     var launchAtLogin: String { t("로그인 시 자동 시작", "Launch at login", "ログイン時に自動起動", "Iniciar al arrancar sesión", "Lancer à l'ouverture de session", "Abrir ao iniciar sessão", "Bei der Anmeldung starten") }
     var bundledOnly: String { t(".app 번들로 설치된 경우에만 사용 가능 (scripts/build-app.sh)", "Available only when installed as an .app bundle (scripts/build-app.sh)", ".appバンドルでインストールした場合のみ利用可能 (scripts/build-app.sh)", "Disponible solo si se instaló como paquete .app (scripts/build-app.sh)", "Disponible uniquement si installé comme paquet .app (scripts/build-app.sh)", "Disponível apenas quando instalado como pacote .app (scripts/build-app.sh)", "Nur verfügbar, wenn die App als .app-Bundle installiert ist (scripts/build-app.sh)") }
     var notificationsSection: String { t("알림", "Notifications", "通知", "Notificaciones", "Notifications", "Notificações", "Benachrichtigungen") }
@@ -336,7 +336,7 @@ struct L {
         t("만료됨", "Expired", "期限切れ", "Caducada", "Expirée", "Expirada", "Abgelaufen")
     }
 
-    // MARK: Claude Keychain 항상 허용 초기화 도움말 (상시 안내)
+    // MARK: Claude Keychain 항상 허용 도움말 (상시 안내)
     var claudeKeychainHelpTitle: String {
         t("왜 주기적으로 암호를 묻나요?",
           "Why does it ask for password periodically?",
@@ -347,13 +347,13 @@ struct L {
           "Warum wird regelmäßig nach dem Passwort gefragt?")
     }
     var claudeKeychainHelpBody: String {
-        t("Claude CLI가 백그라운드에서 토큰을 교체할 때 macOS 키체인의 '항상 허용' 권한이 초기화됩니다. 세션 키를 등록하면 암호 입력 없이 백그라운드 자동 갱신이 유지됩니다.",
-          "When Claude CLI rotates tokens in the background, macOS resets the Keychain 'Always Allow' permission. Registering a session key keeps background limits refreshed without any password prompt.",
-          "Claude CLI がバックグラウンドでトークンをローテーションすると、macOS Keychain の「常に許可」権限がリセットされます。セッションキーを登録すると、パスワード入力なしで自動更新が維持されます。",
-          "Cuando Claude CLI rota tokens en segundo plano, macOS restablece el permiso 'Permitir siempre' del Llavero. Registrar una clave de sesión mantiene los límites actualizados sin pedir contraseña.",
-          "Lorsque Claude CLI renouvelle les jetons en arrière-plan, macOS réinitialise l'autorisation 'Toujours autoriser'. L'enregistrement d'une clé de session permet de maintenir les limites à jour sans mot de passe.",
-          "Quando o Claude CLI renova tokens em segundo plano, o macOS redefine a permissão 'Permitir Sempre'. Cadastrar uma chave de sessão mantém a atualização automática sem solicitar senha.",
-          "Wenn Claude CLI Tokens im Hintergrund erneuert, setzt macOS die Berechtigung 'Immer erlauben' zurück. Ein registrierter Sitzungsschlüssel hält Limits ohne Passwortabfrage aktuell.")
+        t("이 앱에 Keychain 접근이 '항상 허용'되어 있지 않으면 묻습니다(재빌드로 앱 서명이 바뀐 경우 등). 세션 키를 등록하면 Keychain 없이 백그라운드 자동 갱신이 유지됩니다.",
+          "macOS asks when this app has no 'Always Allow' Keychain permission, e.g. after a rebuild changes its signature. A session key keeps background limits refreshed without using the Keychain.",
+          "このアプリのKeychainアクセスが「常に許可」されていないと確認されます（再ビルドで署名が変わった場合など）。セッションキーを登録すると、Keychainを使わずに自動更新が維持されます。",
+          "macOS la pide si la app no tiene 'Permitir siempre' en el Llavero (p. ej., si al recompilar cambia su firma). Una clave de sesión mantiene los límites actualizados sin usar el Llavero.",
+          "macOS le demande si l'app n'a pas 'Toujours autoriser' dans le trousseau (p. ex. quand une recompilation change sa signature). Une clé de session actualise les limites sans le trousseau.",
+          "O macOS pede quando o app não tem 'Permitir Sempre' no Keychain (ex.: após recompilar e mudar a assinatura). Uma chave de sessão mantém a atualização automática sem usar o Keychain.",
+          "macOS fragt, wenn die App kein 'Immer erlauben' für den Keychain hat (z. B. neue Signatur nach einem Rebuild). Ein Sitzungsschlüssel hält Limits ganz ohne Keychain aktuell.")
     }
     var registerSessionKey: String {
         t("세션 키 등록",

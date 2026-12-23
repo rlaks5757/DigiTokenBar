@@ -157,10 +157,25 @@ actor OAuthAccessTokenCache {
     static let shared = OAuthAccessTokenCache()
     private var cachedCredential: OAuthCredentialData.Credential?
     private let credentialsFileURL: URL
+    private let silentReadBudget: TimeInterval
 
-    init(credentialsFileURL: URL? = nil) {
+    /// 자동 경로 무프롬프트 읽기 "무장" 상태 — 직전 사용자 동작 경로에서 무프롬프트 읽기가
+    /// 성공했는지. 인메모리 전용이다. 앱을 재기동하면 해제되고 세션당 1회 갱신 버튼을 눌러야
+    /// 하는데, 그게 허용된 한계다(영속화하면 ACL 이 바뀐 뒤에도 무장이 남아 팝업을 부른다).
+    ///
+    /// `invalidate()` 는 이 값을 건드리지 않는다 — 401 재시도가 무장된 재읽기에 의존한다.
+    private var silentAutoReadArmed = false
+
+    init(credentialsFileURL: URL? = nil, silentReadBudget: TimeInterval = 2.0) {
         self.credentialsFileURL = credentialsFileURL ?? Self.defaultCredentialsFileURL
+        self.silentReadBudget = silentReadBudget
     }
+
+    /// 테스트 전용 — 무장 상태를 직접 세우고 읽는다. 프로덕션에서 무장은 사용자 동작 경로에서만
+    /// 세워지므로(`accessToken(allowKeychainPrompt: true)`), 자동 경로 단독 테스트가
+    /// 프롬프트 경로를 먼저 태우지 않고도 무장/해제 양쪽을 검증할 수 있게 한다.
+    func setArmedForTesting(_ armed: Bool) { silentAutoReadArmed = armed }
+    func isArmedForTesting() -> Bool { silentAutoReadArmed }
 
     static var defaultCredentialsFileURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -181,16 +196,55 @@ actor OAuthAccessTokenCache {
             return cachedCredential.accessToken
         }
 
-        // 자동(타이머) 경로는 Claude Keychain 을 일절 읽지 않는다. no-UI 쿼리(kSecUseAuthenticationUIFail
-        // /LAContext)로도 잠긴·미승인 login 키체인의 '암호 입력' 다이얼로그는 억제되지 않는다 —
-        // 실측: 캐시 만료 폴 도중 SecItemCopyMatching 이 13초간 블록하며 팝업을 띄웠다(하루 몇 회).
-        // → Keychain 읽기는 명시적 사용자 동작(설정/팝오버의 갱신 버튼, allowKeychainPrompt=true)에서만
-        // 수행한다. 파일이 유효 토큰을 들고 있으면 매 폴이 그걸 쓴다. 파일이 없거나 oauth 가 빠진
-        // 뒤에만 캐시가 버티고, 그것도 만료되면 한도는 stale 표시 후 사용자가 갱신한다.
-        // 그 사용자 갱신은 `bypassCache: true` 로 들어온다(#300) — 옛 토큰이 아직 유효해도
-        // 여기서 캐시를 돌려주면 계정 전환이 버튼으로도 안 끝난다.
-        // 자동 경로는 여기서 끝난다(키체인 미열람). 파일이 있는데 계정 OAuth 만 없으면 재로그인이
-        // 답이므로 그때만 안내를 바꾼다 — 판정은 이 분기 안에서 해야 사용자 경로가 파일을 두 번 읽지 않는다.
+        // 자동(타이머) 경로는 **무장됐을 때만** Claude Keychain 을 무프롬프트로 읽는다.
+        // 배경(#210): no-UI 쿼리(kSecUseAuthenticationUIFail/LAContext)로도 잠긴·미승인 login
+        // 키체인의 '암호 입력' 다이얼로그는 억제되지 않는다 — 실측으로 SecItemCopyMatching 이
+        // 13초간 블록하며 팝업을 띄웠다. 그래서 오랫동안 자동 경로는 키체인을 **일절** 읽지 않았다.
+        //
+        // 그런데 그 전제(파일이 유효 토큰을 들고 있다)가 무너졌다: Claude Code 가 이제 Keychain 만
+        // 갱신해 `~/.claude/.credentials.json` 의 토큰이 49일째 만료 상태였다(2026-12-23 실측).
+        // → 자동 경로에 무프롬프트 토큰 공급원이 하나도 없어 사용자가 하루 서너 번 갱신을 눌러야 했다.
+        //
+        // 세 조건을 모두 만족할 때만 읽는다. 하나라도 어긋나면 조회 0회로 여기서 끝낸다:
+        //   ① 게이트가 비활성이 아닐 것            (KeychainAccessGate — 사용자가 끈 기능을 되살리지 않는다)
+        //   ② 기본 키체인이 잠겨 있지 않을 것      (상태 조회 — 항목 조회가 아니라 상태 조회라 팝업이 없다)
+        //   ③ 무장 상태일 것                        (직전 사용자 동작에서 무프롬프트 읽기가 **예산 안에** 성공)
+        // 읽기가 실패하거나 예산을 넘겨 오래 걸리면 즉시 해제한다.
+        //
+        // ⚠ 팝업 상한의 정확한 범위: "최악의 경우 1회" 는 **다이얼로그가 예산(`silentReadBudget`)보다
+        // 오래 걸릴 때만** 성립한다. 자동 경로에서 해제를 거는 트리거가 실패와 예산 초과뿐이기 때문이다
+        // (사용자 경로는 진입할 때 따로 해제한다 — 아래 `silentAutoReadArmed = false`).
+        // 아직 닫히지 않은 구멍 2개(설계의 구조적 한계 — 리뷰에서 Warning 으로 분류, 즉시 수정 대상 아님):
+        //   (a) 이미 떠 있던 다이얼로그를 사용자가 2초 안에 눌러 치우면 읽기는 "빠른 성공"과
+        //       구분되지 않아 무장이 유지되고, 다음 주기에 또 뜰 수 있다.
+        //   (b) 한 번의 읽기 안에서도, 데이터 조회가 빠르게 성공했는데 그 항목에 claudeAiOauth 가
+        //       없으면 `continue` 로 **다음 계정을 조회한다**(아래 루프 참조).
+        //       `prioritizedAccountNames` 는 계정을 정렬만 하고 거르지 않으므로, 항목이 2개 이상인
+        //       환경(acct="unknown" MCP 전용 + 계정 토큰 — 이 코드가 스스로 상정하는 구성)에서
+        //       도달 가능하다. 빨랐으므로 루프의 `deadline` 검사는 통과한다.
+        // 완전히 닫으려면 "자동 경로는 계정 1개만 시도한다" 같은 다른 축이 필요하다 —
+        // 다이얼로그 소요 시간을 신뢰 신호로 쓰는 설계로는 여기까지다.
+        if !allowKeychainPrompt, silentAutoReadArmed, !KeychainAccessGate.isDisabled {
+            if autoSilentReadIsPermitted() {
+                if let credential = autoSilentRead() {
+                    // 만료 토큰은 캐시하지도 반환하지도 않되 **무장은 유지**한다. 캐시는 만료 60초 전에
+                    // 미리 만료 처리하는데, Claude Code 가 아직 회전시키지 않았으면 정상 상태다.
+                    // 여기서 해제하면 첫 만료 한 번에 자동 경로가 죽어 버튼 누르기로 되돌아간다.
+                    if !credential.isExpired {
+                        cachedCredential = credential
+                        return credential.accessToken
+                    }
+                    // 예산 초과로 이미 해제됐을 수 있으므로 실제 상태를 찍는다 — "still armed" 고정은 거짓이 된다.
+                    AppLog.write("keychain read [auto-silent]: token expired, not cached (armed=\(silentAutoReadArmed))")
+                }
+            }
+        }
+
+        // 토큰을 못 구한 자동 경로는 여기서 끝난다 — 한도는 stale 로 두고 사용자가 갱신을 누른다.
+        // 파일이 있는데 계정 OAuth 만 없으면 재로그인이 답이므로 그때만 안내를 바꾼다 — 판정은
+        // 이 분기 안에서 해야 사용자 경로가 파일을 두 번 읽지 않는다.
+        // (사용자 갱신은 `bypassCache: true` 로 들어온다(#300) — 옛 토큰이 아직 유효해도 위쪽에서
+        //  캐시를 돌려주면 계정 전환이 버튼으로도 안 끝난다.)
         guard allowKeychainPrompt else {
             throw Self.credentialsFileIsAccountOAuthMissing()
                 ? LimitsError.credentialMissingAccountOAuth
@@ -199,25 +253,111 @@ actor OAuthAccessTokenCache {
 
         // 사용자 동작 경로: 무프롬프트로 먼저 시도(과거 '항상 허용'했다면 조용히 성공), 안 되면 프롬프트를
         // 동반해 읽어 최초 1회 '항상 허용'을 유도한다.
-        if let credential = Self.readClaudeKeychainSilently() {
+        //
+        // 무장은 여기서만 세운다. 들어오자마자 해제해 두어야 취소된 프롬프트 뒤에 옛 무장이 남지 않는다.
+        silentAutoReadArmed = false
+        if let credential = armingSilentRead(mode: "user-silent") {
             cachedCredential = credential
             return credential.accessToken
         }
         let credential = try Self.readClaudeKeychain(allowKeychainPrompt: true)
+        AppLog.write("keychain read [user-prompt]: succeeded")
+        // 프롬프트로 성공했다는 건 사용자가 방금 '허용' 또는 '항상 허용'을 눌렀다는 뜻이다.
+        // '항상 허용'이었다면 지금 무프롬프트 재읽기가 **예산 안에** 성공한다 → 그때만 무장한다.
+        // 이 재읽기가 없으면 사용자가 '항상 허용'을 눌러도 다음 자동 주기가 또 실패해 버튼을 다시 눌러야 한다.
+        _ = armingSilentRead(mode: "user-reread")
         cachedCredential = credential
         return credential.accessToken
     }
 
+    /// 사용자 동작 경로의 무프롬프트 읽기 — 성공하고 **예산 안에 끝났을 때만** 무장한다.
+    ///
+    /// 왜 시간을 재는가: 이 코드 자신의 전제(#210)가 "no-UI 쿼리로도 다이얼로그는 억제되지 않는다"
+    /// 이다. 그 전제가 참이면 무프롬프트 읽기의 "성공"은 "조용히 읽혔다"가 아니라 **"다이얼로그가
+    /// 떠서 사용자가 눌렀다"** 일 수도 있고, 그게 '한 번만 허용'이면 무장이 부당하게 선다
+    /// → 이후 자동 주기가 팝업을 띄운다(막으려던 바로 그 증상). 사람이 다이얼로그를 처리하는 데는
+    /// **보통** 예산(2초)보다 오래 걸리므로, 경과 시간을 그 정황의 신호로 쓴다.
+    ///
+    /// **완전한 판별은 아니다.** 이미 떠 있던 다이얼로그를 2초 안에 '한 번만 허용'으로 치우면
+    /// 빠른 성공과 구분되지 않아 무장이 부당하게 선다 — `accessToken` 주석의 구멍 (a) 다.
+    /// 시간은 이 설계가 쓸 수 있는 최선의 근사이고, 상한이 아니라 정황 신호다.
+    ///
+    /// **`deadline` 은 넘기지 않는다.** 넘기면 느린 읽기가 nil 로 끝나 호출부가 프롬프트 동반
+    /// 읽기로 떨어지고, 다이얼로그를 오히려 한 번 더 부른다. 사용자 경로의 계약은 "읽기는 끝까지
+    /// 한다" 이므로 **값은 쓰되 무장만 하지 않는다.**
+    ///
+    /// 이 함수는 `silentAutoReadArmed` 를 **true 로만** 쓴다. 여기서 해제까지 하면 호출부
+    /// 진입의 `silentAutoReadArmed = false` 가 잉여가 되어 그 줄을 지우는 뮤테이션이 살아난다.
+    private func armingSilentRead(mode: String) -> OAuthCredentialData.Credential? {
+        let started = Date()
+        let credential = Self.readClaudeKeychainSilently(mode: mode)
+        let elapsed = Date().timeIntervalSince(started)
+        let took = String(format: "%.2f", elapsed)
+
+        guard let credential else {
+            // '한 번만 허용' 추정은 user-reread 에만 유효하다 — user-silent 의 실패는 그냥
+            // "아직 승인 전" 이고, 바로 아래에서 프롬프트 동반 읽기로 승인을 유도한다.
+            let hint = mode == "user-reread" ? " (allow-once?)" : ""
+            AppLog.write("keychain read [\(mode)]: failed in \(took)s — not armed\(hint)")
+            return nil
+        }
+        if elapsed > silentReadBudget {
+            // 다이얼로그가 떴다가 처리된 정황이다. 값은 이미 얻었으니 쓰되 무장하지 않는다.
+            AppLog.write("keychain read [\(mode)]: succeeded in \(took)s > budget \(silentReadBudget)s — not armed (dialog?)")
+        } else {
+            silentAutoReadArmed = true
+            AppLog.write("keychain read [\(mode)]: succeeded in \(took)s — auto-silent armed")
+        }
+        return credential
+    }
+
+    /// 자동 무프롬프트 읽기의 선행 조건(잠금 상태). 실패하면 해제하지 않는다 — 잠금은 일시적이라
+    /// 잠금 해제 후 자동 경로가 그대로 재개돼야 한다.
+    private func autoSilentReadIsPermitted() -> Bool {
+        guard KeychainLockState.isDefaultKeychainUnlocked() else {
+            AppLog.write("keychain read [auto-silent] skipped: default keychain locked or unreadable")
+            return false
+        }
+        return true
+    }
+
+    /// 무장된 자동 경로의 무프롬프트 읽기. 실패하거나 예산(`silentReadBudget`)을 넘기면 해제한다.
+    /// 예산은 `deadline` 으로도 **읽기 안쪽에** 전달한다 — 조회 사이에서 끊어야 두 번째 팝업을 막는다.
+    /// 끝나고 재는 경과 시간은 그걸로 못 막으므로 해제 판정에만 쓴다.
+    private func autoSilentRead() -> OAuthCredentialData.Credential? {
+        let started = Date()
+        let credential = Self.readClaudeKeychainSilently(
+            mode: "auto-silent", deadline: started.addingTimeInterval(silentReadBudget))
+        let elapsed = Date().timeIntervalSince(started)
+
+        guard credential != nil else {
+            silentAutoReadArmed = false
+            AppLog.write("keychain auto-silent disarmed: read failed (\(String(format: "%.2f", elapsed))s)")
+            return nil
+        }
+        if elapsed > silentReadBudget {
+            // 값은 얻었으니 쓰되, 이번 읽기가 블록됐다는 뜻이므로 다음 주기는 시도하지 않는다.
+            silentAutoReadArmed = false
+            AppLog.write("keychain auto-silent disarmed: read took \(String(format: "%.2f", elapsed))s > budget \(silentReadBudget)s")
+        } else {
+            AppLog.write("keychain read [auto-silent]: succeeded in \(String(format: "%.2f", elapsed))s")
+        }
+        return credential
+    }
+
     /// 무프롬프트 Keychain 읽기 — no-UI 쿼리라 권한이 없으면 프롬프트 대신 errSecInteractionNotAllowed.
-    /// '아직 항상 허용 전'(interactionNotAllowed)은 정상 흐름이라 조용히 nil. 그 외(형식 오류·접근 불가)는
-    /// 진단을 위해 로그를 남기고 nil — 자동 경로가 왜 토큰을 못 구했는지 추적 가능하게.
-    private nonisolated static func readClaudeKeychainSilently() -> OAuthCredentialData.Credential? {
+    /// '아직 항상 허용 전'(interactionNotAllowed)도 자동 경로에서는 해제 사유라 로그를 남긴다 —
+    /// `mode` 로 호출자를 구분하지 않으면 자동/수동 실패가 같은 문구로 섞여 측정이 안 된다.
+    private nonisolated static func readClaudeKeychainSilently(
+        mode: String, deadline: Date? = nil) -> OAuthCredentialData.Credential?
+    {
         do {
-            return try readClaudeKeychain(allowKeychainPrompt: false)
+            return try readClaudeKeychain(allowKeychainPrompt: false, deadline: deadline)
         } catch LimitsError.keychainInteractionNotAllowed {
+            AppLog.write("keychain read [\(mode)]: interaction not allowed (not approved yet)")
             return nil
         } catch {
-            AppLog.write("silent claude keychain read failed: \(error)")
+            AppLog.write("keychain read [\(mode)] failed: \(error)")
             return nil
         }
     }
@@ -264,8 +404,15 @@ actor OAuthAccessTokenCache {
         return credential
     }
 
+    /// `deadline` 은 **자동 경로 전용**이다(사용자 경로는 nil → 동작 불변).
+    /// 한 번의 읽기가 `SecItemCopyMatching` 2회 이상이라, 첫 조회가 블록·거절된 뒤 다음 조회로
+    /// 넘어가면 팝업이 2회 뜰 수 있다. 그래서 조회 **사이마다** 기한을 보고 더 진행하지 않는다 —
+    /// 전체 경과 시간을 끝나고 재는 것으로는 이미 뜬 두 번째 팝업을 막을 수 없다.
+    /// (이것은 **느린** 두 번째 조회만 막는다. 빠르게 성공한 뒤 claudeAiOauth 가 없어
+    ///  `continue` 로 다음 계정을 조회하는 경로는 기한을 통과한다 — `accessToken` 의 구멍 (b) 참조.)
     private nonisolated static func readClaudeKeychain(
-        allowKeychainPrompt: Bool) throws -> OAuthCredentialData.Credential
+        allowKeychainPrompt: Bool,
+        deadline: Date? = nil) throws -> OAuthCredentialData.Credential
     {
         if KeychainAccessGate.isDisabled {
             throw LimitsError.keychainAccessDisabled
@@ -287,6 +434,12 @@ actor OAuthAccessTokenCache {
             if enumerateStatus == errSecItemNotFound {
                 throw LimitsError.keychainUnavailable(enumerateStatus)
             }
+            // 자동 경로: 열거가 취소·인증실패로 끝났으면 **여기서 멈춘다.** 사용자 경로는 이 뒤의
+            // 폴백 단건 읽기로 넘어가도 되지만(데이터 루프가 #280 로 막아준다), 자동 경로에서
+            // 넘어가면 그 폴백 조회가 두 번째 팝업이 된다.
+            if deadline != nil, enumerateStatus == errSecUserCanceled || enumerateStatus == errSecAuthFailed {
+                throw LimitsError.keychainUnavailable(enumerateStatus)
+            }
             if enumerateStatus == errSecSuccess {
                 accounts = OAuthCredentialData.prioritizedAccountNames(from: item)
             }
@@ -299,6 +452,11 @@ actor OAuthAccessTokenCache {
         var sawAccountOAuthMissing = false
         var lastStatus = enumerateStatus
         for account in candidates {
+            // 자동 경로: 직전 조회가 기한을 넘겼으면(= 블록됐으면) 더 조회하지 않는다.
+            // 다음 조회가 두 번째 팝업이 될 수 있다.
+            if let deadline, Date() >= deadline {
+                throw LimitsError.keychainUnavailable(lastStatus)
+            }
             var item: CFTypeRef?
             let query = OAuthCredentialData.claudeKeychainDataQuery(
                 account: account, allowKeychainPrompt: allowKeychainPrompt)

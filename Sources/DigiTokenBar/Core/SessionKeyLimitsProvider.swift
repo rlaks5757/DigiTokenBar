@@ -297,7 +297,7 @@ struct ChainedLimitsProvider: ClaudeLimitsProviding {
             let configured = (error as? LimitsError) != .sessionKeyMissing
             if configured { AppLog.write("session key limits failed: \(error)") }
             do {
-                // 키를 넣어 둔 사용자에겐 폴백이 Keychain 을 열지 못하게 막는다. 이 기능의 존재
+                // 키를 넣어 둔 사용자에겐 폴백이 무장 없이는 Keychain 을 열지 못하게 막는다. 이 기능의 존재
                 // 이유가 그 프롬프트를 없애는 것이라, 키가 죽었다고 수동 갱신에서 다시 띄우면
                 // 기능이 스스로를 무효화한다 — 죽은 키의 답은 Keychain 이 아니라 키 재입력이고,
                 // 만료 배너도 갱신 버튼이 아니라 설정 화면으로 보낸다. 키가 없을 때만 기존 동작

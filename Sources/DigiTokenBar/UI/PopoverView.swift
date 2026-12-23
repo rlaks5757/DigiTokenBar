@@ -303,7 +303,7 @@ struct PopoverView: View {
         switch selectedSnapshot?.providerID {
         // Keychain 이 꺼져있지 않으면 한도가 아직 없어도 섹션을 노출한다 — 그래야 최초 실행에
         // claudeLimitsRefreshRow("탭해서 로드")가 보여, 설정까지 안 들어가도 원탭으로 켤 수 있다.
-        // (자동 Keychain 읽기는 팝업 방지로 여전히 안 함 — 발견성만 살린다.)
+        // (자동 Keychain 읽기는 무장 전에는 안 함 — 여기서는 발견성만 살린다.)
         case "claude_code": return !store.disableKeychainAccess || store.limits != nil || store.limitsAuthExpired
         case "codex": return store.codexLimits?.hasVisibleLimit == true
         case "antigravity": return !store.disableKeychainAccess || store.antigravityHasTokenFile || store.antigravityLimits?.hasVisibleLimit == true || store.antigravityLimitsAuthExpired
@@ -361,8 +361,9 @@ struct PopoverView: View {
             } else if selectedSnapshot?.providerID == "claude_code",
                       !store.disableKeychainAccess,
                       store.limits == nil || store.claudeLimitsStale {
-                // 자동 폴링은 Keychain 을 안 읽으므로(팝업 방지), 최초/만료 후 공식 한도는 이 원탭으로
-                // 사용자가 직접 갱신한다. 프롬프트가 뜨더라도 사용자 행동에 의한 것이라 예상 가능하다.
+                // 자동 폴링은 접근이 켜져 있고, 키체인이 안 잠겼고, 무장된 경우에만 Keychain 을 무프롬프트로
+                // 읽는다. 최초 로드·앱 재시작·무장 해제 뒤에는 이 원탭으로 직접 갱신(하고 다시 무장)한다.
+                // 프롬프트가 뜨더라도 사용자 행동에 의한 것이라 예상 가능하다.
                 claudeLimitsRefreshRow
             }
             if selectedSnapshot?.providerID == "claude_code", let limits = store.limits {
@@ -628,7 +629,7 @@ struct PopoverView: View {
         }
     }
 
-    /// Claude 세션 만료(401) 안내 — 자동 폴링은 만료 토큰을 스스로 못 고치므로,
+    /// Claude 세션 만료(401) 안내 — 비무장 자동 폴링은 만료 토큰을 스스로 못 고치므로,
     /// "왜 어제 값에 멈췄는지 + 원탭 재시도 + Claude Code 실행 시 자동 갱신" 을 눈에 띄게 노출.
     @ViewBuilder
     /// 세션 키 만료 — OAuth 안내와 달리 재시도가 의미 없다(죽은 쿠키는 재조회로 안 살아난다).
@@ -680,7 +681,7 @@ struct PopoverView: View {
     }
 
     /// Claude 공식 한도 — 최초 로드/만료(stale) 시 사용자가 원탭으로 Keychain 을 읽어 갱신.
-    /// 자동 폴링이 Keychain 을 안 읽는 대신 여기서 명시적 사용자 동작으로만 재취득한다.
+    /// 자동 폴링은 무장 상태(+접근 켜짐·키체인 안 잠김)에서만 Keychain 을 읽는다. 무장은 사용자 동작에서만 선다.
     private var claudeKeychainHelpButton: some View {
         Button {
             showingClaudeKeychainHelp.toggle()
@@ -712,7 +713,8 @@ struct PopoverView: View {
         }
     }
 
-    /// 자동 폴링이 Keychain 을 안 읽는 대신 여기서 명시적 사용자 동작으로만 재취득한다.
+    /// 프롬프트를 동반할 수 있는 재취득은 여기서 명시적 사용자 동작으로만 한다. 자동 폴링은 접근이 켜져 있고
+    /// 키체인이 안 잠겼고 무장된 경우에만 무프롬프트로 읽는다.
     @ViewBuilder
     private var claudeLimitsRefreshRow: some View {
         HStack(spacing: 6) {
